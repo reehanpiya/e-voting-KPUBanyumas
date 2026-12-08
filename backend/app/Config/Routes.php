@@ -5,6 +5,11 @@ use CodeIgniter\Router\RouteCollection;
 /** @var RouteCollection $routes */
 $routes->get('/', 'Home::index');
 
+// CORS Preflight handler untuk seluruh endpoint API
+$routes->options('api/(:any)', static function () {
+    return service('response')->setStatusCode(204);
+});
+
 // --------------------------------------------------------------------
 // Public Health Check
 // --------------------------------------------------------------------
