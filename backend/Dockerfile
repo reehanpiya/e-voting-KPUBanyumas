@@ -32,14 +32,14 @@ ENV APACHE_DOCUMENT_ROOT=/var/www/html/public
 RUN sed -ri -e 's!/var/www/html!${APACHE_DOCUMENT_ROOT}!g' /etc/apache2/sites-available/*.conf \
     && sed -ri -e 's!/var/www/!${APACHE_DOCUMENT_ROOT}!g' /etc/apache2/apache2.conf /etc/apache2/conf-available/*.conf
 
-# Tuning Apache mpm_prefork untuk container RAM 512 MB (mencegah Out-Of-Memory)
+# Tuning Apache mpm_prefork (aman untuk container 512 MB maupun 16 GB HF Spaces)
 RUN { \
     echo '<IfModule mpm_prefork_module>'; \
     echo '    StartServers            2'; \
     echo '    MinSpareServers         2'; \
     echo '    MaxSpareServers         5'; \
-    echo '    ServerLimit             15'; \
-    echo '    MaxRequestWorkers       15'; \
+    echo '    ServerLimit             25'; \
+    echo '    MaxRequestWorkers       25'; \
     echo '    MaxConnectionsPerChild  500'; \
     echo '</IfModule>'; \
 } > /etc/apache2/mods-available/mpm_prefork.conf
@@ -64,12 +64,14 @@ RUN composer install --no-dev --no-interaction --optimize-autoloader --no-script
 # Salin source code backend
 COPY . .
 
-# Pastikan folder writable & uploads bisa ditulisi oleh Apache
-RUN mkdir -p writable/cache writable/logs writable/session writable/uploads public/uploads/candidates \
+# Pastikan folder writable, uploads, dan runtime Apache kompatibel dengan non-root (Hugging Face Spaces UID 1000)
+RUN sed -i 's/80/7860/g' /etc/apache2/ports.conf /etc/apache2/sites-available/000-default.conf \
+    && mkdir -p writable/cache writable/logs writable/session writable/uploads public/uploads/candidates /var/run/apache2 /var/lock/apache2 \
     && chown -R www-data:www-data writable public/uploads \
-    && chmod -R 775 writable public/uploads
+    && chmod -R a+rwx writable public/uploads /var/run/apache2 /var/log/apache2 /var/lock/apache2 \
+    && chmod 666 /etc/apache2/ports.conf /etc/apache2/sites-available/000-default.conf
 
-EXPOSE 8080
+EXPOSE 7860
 
-# Render menyuntikkan env $PORT secara dinamis saat runtime
-CMD ["/bin/sh", "-c", "PORT=${PORT:-8080}; sed -i \"s/80/${PORT}/g\" /etc/apache2/ports.conf /etc/apache2/sites-available/000-default.conf && apache2-foreground"]
+# Default port 7860 (Hugging Face Spaces), otomatis menyesuaikan jika $PORT berbeda
+CMD ["/bin/sh", "-c", "TARGET_PORT=${PORT:-7860}; if [ \"$TARGET_PORT\" != \"7860\" ]; then sed -i \"s/7860/${TARGET_PORT}/g\" /etc/apache2/ports.conf /etc/apache2/sites-available/000-default.conf; fi; exec apache2-foreground"]

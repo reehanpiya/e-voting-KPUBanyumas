@@ -2,8 +2,8 @@ name: Keep Backend & Supabase Alive
 
 on:
   schedule:
-    # Jalan setiap 2 hari sekali pukul 01:00 UTC (08:00 WIB) untuk mencegah Supabase free-tier auto-pause 7 hari
-    - cron: '0 1 */2 * *'
+    # Jalan setiap hari pukul 01:00 UTC (08:00 WIB) agar HF Spaces (48 jam sleep) & Supabase (7 hari pause) tetap bangun
+    - cron: '0 1 * * *'
   workflow_dispatch:
 
 jobs:
