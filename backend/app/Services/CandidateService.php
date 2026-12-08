@@ -235,19 +235,71 @@ class CandidateService
             mkdir($targetDir, 0755, true);
         }
 
-        $fileName = $photoFile->getRandomName();
+        $fileName  = $photoFile->getRandomName();
+        $localPath = $targetDir . $fileName;
         $photoFile->move($targetDir, $fileName);
 
         // Resize / fit ke 500x500px menggunakan image service CodeIgniter jika ekstensi GD aktif
         try {
             $imageService = \Config\Services::image();
-            $imageService->withFile($targetDir . $fileName)
+            $imageService->withFile($localPath)
                 ->fit(500, 500, 'center')
-                ->save($targetDir . $fileName);
+                ->save($localPath);
         } catch (\Throwable $e) {
             // Jika GD tidak aktif, biarkan file asli tersimpan
         }
 
+        $supabaseUrl    = rtrim((string) env('SUPABASE_URL', ''), '/');
+        $supabaseKey    = (string) env('SUPABASE_SERVICE_KEY', '');
+        $supabaseBucket = trim((string) env('SUPABASE_BUCKET', 'candidates'), '/');
+
+        if ($supabaseUrl !== '' && $supabaseKey !== '' && $supabaseBucket !== '') {
+            $publicUrl = $this->uploadToSupabaseStorage($localPath, $fileName, $photoFile->getClientMimeType() ?: 'image/jpeg', $supabaseUrl, $supabaseKey, $supabaseBucket);
+            @unlink($localPath);
+
+            return $publicUrl;
+        }
+
         return base_url('uploads/candidates/' . $fileName);
+    }
+
+    /**
+     * Mengunggah file foto kandidat ke Supabase Storage (REST API) dan mengembalikan URL publik HTTPS.
+     */
+    protected function uploadToSupabaseStorage(
+        string $localPath,
+        string $fileName,
+        string $mimeType,
+        string $supabaseUrl,
+        string $supabaseKey,
+        string $bucket
+    ): string {
+        $binary = file_get_contents($localPath);
+        if ($binary === false) {
+            throw new RuntimeException('Gagal membaca file foto sementara sebelum diunggah.');
+        }
+
+        $objectPath = rawurlencode($bucket) . '/' . rawurlencode($fileName);
+        $endpoint   = "{$supabaseUrl}/storage/v1/object/{$objectPath}";
+
+        $client   = \Config\Services::curlrequest();
+        $response = $client->request('POST', $endpoint, [
+            'headers' => [
+                'Authorization' => 'Bearer ' . $supabaseKey,
+                'apikey'        => $supabaseKey,
+                'Content-Type'  => $mimeType,
+                'x-upsert'      => 'true',
+            ],
+            'body'        => $binary,
+            'http_errors' => false,
+            'timeout'     => 15,
+        ]);
+
+        $status = $response->getStatusCode();
+        if ($status < 200 || $status >= 300) {
+            throw new RuntimeException('Gagal mengunggah foto kandidat ke Supabase Storage (HTTP ' . $status . ').');
+        }
+
+        return "{$supabaseUrl}/storage/v1/object/public/{$objectPath}";
     }
 }

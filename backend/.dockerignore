@@ -1,0 +1,14 @@
+.env
+.git
+.gitignore
+vendor/
+tests/
+writable/logs/*.log
+writable/cache/*
+writable/session/*
+public/uploads/candidates/*
+!public/uploads/candidates/.gitkeep
+phpunit.dist.xml
+postman_collection.json
+postman_environment.json
+thunder-collection_e-voting-track1.json

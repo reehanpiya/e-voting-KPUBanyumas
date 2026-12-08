@@ -67,3 +67,12 @@
 #--------------------------------------------------------------------
 
 # logger.threshold = 4
+
+#--------------------------------------------------------------------
+# SUPABASE STORAGE (OPSIONAL - UNTUK DEPLOY CLOUD)
+#--------------------------------------------------------------------
+# Jika diisi, foto kandidat akan diunggah ke Supabase Storage.
+# Jika dikosongkan, foto disimpan lokal di public/uploads/candidates/.
+# SUPABASE_URL = https://your-project.supabase.co
+# SUPABASE_SERVICE_KEY = your-service-role-key
+# SUPABASE_BUCKET = candidates
