@@ -51,8 +51,12 @@ export const electionApi = {
   schedule: () => api.get('/public/schedule').then(unwrap),
   turnout: () => api.get('/public/turnout').then(unwrap),
   results: () => api.get('/public/results').then(unwrap),
-  checkDpt: (nisn, birthDate) => api.post('/public/check-dpt', { nisn, birth_date: birthDate }).then(unwrap),
-  verifyVoter: (nisn, birthDate) => api.post('/voter/verify', { nisn, birth_date: birthDate }).then(unwrap),
+  checkDpt: (name) => api.post('/public/check-dpt', { name }).then(unwrap),
+  verifyVoter: (nisn, birthDate, voterId = null) => api.post('/voter/verify', {
+    nisn,
+    birth_date: birthDate,
+    ...(voterId ? { voter_id: voterId } : {}),
+  }).then(unwrap),
   validateToken: (token) => api.post('/booth/validate-token', { token }).then(unwrap),
   castVote: (token, candidateId) => api.post('/booth/vote', { token, candidate_id: candidateId }).then(unwrap),
 }
@@ -81,7 +85,8 @@ export const adminApi = {
   progress: () => api.get('/super/progress').then(unwrap),
   toggleRegistration: (isOpen) => api.post('/super/registration-toggle', { is_open: isOpen }).then(unwrap),
   approveRegistration: (id) => api.post(`/super/registrations/${id}/approve`).then(unwrap),
-  reissueCredentials: (id) => api.post(`/super/registrations/${id}/credentials`).then(unwrap),
+  rejectRegistration: (id, reason = '') => api.post(`/super/registrations/${id}/reject`, { reason }).then(unwrap),
+  reissueCredentials: (id) => api.post(`/super/registrations/${id}/reissue-credentials`).then(unwrap),
   cleanup: (confirmationCode) => api.post('/super/cleanup', { confirmation_code: confirmationCode }).then(unwrap),
   voters: (params = {}) => api.get('/school/voters', { params }).then(unwrap),
   importVoters: (file) => {
@@ -90,6 +95,7 @@ export const adminApi = {
     return api.post('/school/voters/import', form).then(unwrap)
   },
   lockVoters: () => api.post('/school/voters/lock').then(unwrap),
+  issueVoterToken: (id) => api.post(`/school/voters/${id}/token`).then(unwrap),
   candidates: () => api.get('/school/candidates/manage').then(unwrap),
   createCandidate: (values) => api.post('/school/candidates', candidateFormData(values)).then(unwrap),
   updateCandidate: (id, values) => api.post(`/school/candidates/${id}`, candidateFormData(values)).then(unwrap),

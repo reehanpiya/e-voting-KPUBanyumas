@@ -5,9 +5,9 @@ import { formatPercent, candidatePhoto } from '../store/store'
 import { electionApi, normalizeCandidate } from '../services/api'
 
 function CandidateModal({ candidate, candidates, onClose }) {
-  const index = candidates.findIndex(c => c.number === candidate.number)
-  const next = candidates[(index + 1) % candidates.length]
   const [current, setCurrent] = useState(candidate)
+  const index = candidates.findIndex(c => c.number === current.number)
+  const next = candidates[(index + 1) % candidates.length]
 
   useEffect(() => {
     const handleKey = (e) => { if (e.key === 'Escape') onClose() }
@@ -48,11 +48,8 @@ function CandidateModal({ candidate, candidates, onClose }) {
           <button className="btn btn-ghost" type="button" onClick={onClose}>
             <i className="fa-solid fa-arrow-left"></i> Kembali ke daftar
           </button>
-          {candidates.length > 1 && (
-            <button className="btn btn-primary" type="button" onClick={() => {
-              const idx = candidates.findIndex(c => c.number === current.number)
-              setCurrent(candidates[(idx + 1) % candidates.length])
-            }}>
+          {candidates.length > 1 && next && (
+            <button className="btn btn-primary" type="button" onClick={() => setCurrent(next)}>
               Paslon {String(next.number).padStart(2, '0')} <i className="fa-solid fa-arrow-right"></i>
             </button>
           )}
@@ -151,15 +148,16 @@ export default function Kandidat() {
         </div>
 
         <div className="page-end">
-          <p>Sudah mengenal para kandidat? Pastikan Anda terdaftar di DPT dan gunakan hak suara Anda.</p>
+          <p>Sudah mengenal para kandidat? Cek nama Anda di DPT dan lakukan verifikasi untuk mendapatkan QR pemilihan.</p>
           <div className="state-actions">
-            <Link className="btn btn-ghost" to="/cek-dpt"><i className="fa-solid fa-id-card"></i> Cek DPT</Link>
+            <Link className="btn btn-primary" to="/cek-dpt"><i className="fa-solid fa-id-card"></i> Cek DPT &amp; Verifikasi</Link>
           </div>
         </div>
       </section>
 
       {selectedCandidate && (
         <CandidateModal
+          key={selectedCandidate.number}
           candidate={selectedCandidate}
           candidates={profileCandidates}
           onClose={() => setSelectedCandidate(null)}

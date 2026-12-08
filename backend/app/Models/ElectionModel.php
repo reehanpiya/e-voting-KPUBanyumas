@@ -47,4 +47,37 @@ final class ElectionModel extends Model
     {
         return $this->orderBy('id', 'ASC')->first();
     }
+
+    /**
+     * Normalize database boolean values across PostgreSQL ('t'/'f'), SQLite (1/0), and PHP bool.
+     */
+    public static function isTruthy(mixed $value): bool
+    {
+        if (is_bool($value)) {
+            return $value;
+        }
+        if (is_int($value)) {
+            return $value === 1;
+        }
+        if (is_string($value)) {
+            return in_array(strtolower(trim($value)), ['1', 't', 'true'], true);
+        }
+
+        return false;
+    }
+
+    /**
+     * Registration is open only when election is READY and is_registration_open is truthy.
+     *
+     * @param array<string, mixed>|null $election
+     */
+    public static function isRegistrationOpen(?array $election): bool
+    {
+        if ($election === null) {
+            return false;
+        }
+
+        return ($election['status'] ?? null) === 'READY'
+            && self::isTruthy($election['is_registration_open'] ?? false);
+    }
 }

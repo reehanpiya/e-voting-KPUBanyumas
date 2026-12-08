@@ -37,8 +37,10 @@ class VoterVerificationController extends BaseController
 
             $nisn      = (string) $this->request->getVar('nisn');
             $birthDate = (string) $this->request->getVar('birth_date');
+            $rawId     = $this->request->getVar('voter_id');
+            $voterId   = is_numeric($rawId) && (int) $rawId > 0 ? (int) $rawId : null;
 
-            $result = $this->verificationService->verifyAndGenerateToken($nisn, $birthDate);
+            $result = $this->verificationService->verifyAndGenerateToken($nisn, $birthDate, $voterId);
 
             return ApiResponse::success($result['message'], $result);
         } catch (Throwable $e) {

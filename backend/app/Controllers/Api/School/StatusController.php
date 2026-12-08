@@ -85,7 +85,7 @@ class StatusController extends BaseController
             }
 
             $targetStatus = strtoupper((string) $this->request->getVar('status'));
-            $allowed = ['READY', 'PENDING', 'SETUP', 'ACTIVE', 'CLOSED', 'FINALIZED', 'PUBLISHED', 'CLEANUP'];
+            $allowed = ['SETUP', 'ACTIVE', 'CLOSED', 'FINALIZED', 'PUBLISHED'];
 
             if (! in_array($targetStatus, $allowed, true)) {
                 return ApiResponse::fail('Status tidak valid.', [

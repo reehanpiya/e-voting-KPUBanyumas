@@ -10,6 +10,7 @@ final class UserModel extends Model
 {
     public const ROLE_SUPER_ADMIN   = 'super_admin';
     public const ROLE_ADMIN_SEKOLAH = 'admin_sekolah';
+    public const ROLE_BOOTH         = 'booth';
 
     protected $table            = 'users';
     protected $primaryKey       = 'id';

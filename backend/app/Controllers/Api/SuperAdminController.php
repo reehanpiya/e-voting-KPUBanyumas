@@ -91,7 +91,7 @@ final class SuperAdminController extends BaseController
             $result = $this->superAdminService->approveRegistration($electionId, $userId, $ip);
 
             return ApiResponse::success(
-                'Permohonan sekolah disetujui. 5 Akun Panitia Sekolah (1 Utama + 4 Pendukung) berhasil dibuat.',
+                'Permohonan sekolah disetujui. 3 Akun Panitia Sekolah (1 Utama + 2 Pendukung) dan 10 Akun KIOSK Bilik Suara berhasil dibuat.',
                 [
                     'election' => [
                         'id'          => $result['election']['id'],
@@ -107,6 +107,73 @@ final class SuperAdminController extends BaseController
             return ApiResponse::error($e->getMessage(), [], 422);
         } catch (Throwable $e) {
             return ApiResponse::error('Gagal menyetujui permohonan sekolah: ' . $e->getMessage(), [], 500);
+        }
+    }
+
+    /**
+     * POST /api/super/registrations/{id}/reject
+     */
+    public function rejectRegistration(string $id): ResponseInterface
+    {
+        try {
+            $electionId = (int) $id;
+
+            if ($electionId <= 0) {
+                return ApiResponse::error('ID permohonan tidak valid.', [], 400);
+            }
+
+            $payload = $this->request->getJSON(true);
+            if (! is_array($payload)) {
+                $payload = $this->request->getPost();
+            }
+
+            $reason = trim((string) ($payload['reason'] ?? ''));
+            $userId = AuthContext::getUserId();
+            $ip     = $this->request->getIPAddress();
+
+            $election = $this->superAdminService->rejectRegistration($electionId, $reason, $userId, $ip);
+
+            return ApiResponse::success(
+                'Permohonan pendaftaran sekolah ditolak dan status dikembalikan ke READY.',
+                [
+                    'election' => [
+                        'id'     => $election['id'],
+                        'status' => $election['status'],
+                    ],
+                ]
+            );
+        } catch (RuntimeException $e) {
+            return ApiResponse::error($e->getMessage(), [], 422);
+        } catch (Throwable $e) {
+            return ApiResponse::error('Gagal menolak permohonan sekolah: ' . $e->getMessage(), [], 500);
+        }
+    }
+
+    /**
+     * POST /api/super/registrations/{id}/reissue-credentials
+     */
+    public function reissueCredentials(string $id): ResponseInterface
+    {
+        try {
+            $electionId = (int) $id;
+
+            if ($electionId <= 0) {
+                return ApiResponse::error('ID pemilu sekolah tidak valid.', [], 400);
+            }
+
+            $userId = AuthContext::getUserId();
+            $ip = $this->request->getIPAddress();
+
+            $result = $this->superAdminService->reissueCredentials($electionId, $userId, $ip);
+
+            return ApiResponse::success(
+                'Kredensial baru untuk 3 Akun Panitia dan 10 Akun KIOSK berhasil diterbitkan.',
+                $result
+            );
+        } catch (RuntimeException $e) {
+            return ApiResponse::error($e->getMessage(), [], 422);
+        } catch (Throwable $e) {
+            return ApiResponse::error('Gagal menerbitkan ulang kredensial: ' . $e->getMessage(), [], 500);
         }
     }
 

@@ -27,39 +27,42 @@ class VoterVerificationService
     }
 
     /**
-     * Cek DPT Publik (NISN + Tanggal Lahir)
-     * Pesan kegagalan diseragamkan untuk mencegah NISN enumeration / timing attack
+     * Cek DPT Publik berdasarkan Nama (tanpa membocorkan NISN atau tanggal lahir)
      */
-    public function checkDpt(string $nisn, string $rawBirthDate): array
+    public function checkDpt(string $rawName): array
     {
         $election = $this->electionModel->getActiveSession();
         if (! $election) {
             throw new RuntimeException('Tidak ada sesi pemilu yang aktif saat ini.');
         }
 
-        $formattedDob = $this->parseBirthDate($rawBirthDate);
-        if ($formattedDob === null) {
-            throw new RuntimeException('Data pemilih tidak ditemukan atau tanggal lahir salah.');
+        $cleanName = preg_replace('/\s+/u', ' ', trim($rawName)) ?? '';
+        if (mb_strlen($cleanName) < 3) {
+            throw new RuntimeException('Masukkan minimal 3 huruf nama untuk mencari data DPT.');
         }
 
-        $voter = $this->voterModel
-            ->where('nisn', trim($nisn))
-            ->where('birth_date', $formattedDob)
-            ->first();
+        $escaped = str_replace(['!', '%', '_'], ['!!', '!%', '!_'], mb_strtolower($cleanName));
+        $pattern = '%' . $escaped . '%';
 
-        if (! $voter) {
-            throw new RuntimeException('Data pemilih tidak ditemukan atau tanggal lahir salah.');
-        }
+        $db     = $this->voterModel->db;
+        $table  = $db->prefixTable('voters');
+        $voters = $db->query(
+            "SELECT id, name, class, has_voted FROM {$table} WHERE LOWER(name) LIKE ? ESCAPE '!' ORDER BY name ASC, class ASC LIMIT 15",
+            [$pattern]
+        )->getResultArray();
 
         return [
             'election' => [
                 'school_name' => $election['school_name'] ?? 'Pemilu Sekolah',
+                'status'      => $election['status'],
             ],
-            'voter' => [
+            'total'  => count($voters),
+            'voters' => array_map(fn (array $voter): array => [
+                'id'        => (int) $voter['id'],
                 'name'      => $voter['name'],
                 'class'     => $voter['class'],
                 'has_voted' => $this->isVoted($voter['has_voted']),
-            ],
+            ], $voters),
         ];
     }
 
@@ -67,16 +70,25 @@ class VoterVerificationService
      * Verifikasi Mandiri Siswa via Smartphone & Generator Token Bilik Suara
      * Menerapkan prinsip idempotensi & token non-ambigu
      */
-    public function verifyAndGenerateToken(string $nisn, string $rawBirthDate): array
+    public function verifyAndGenerateToken(string $nisn, string $rawBirthDate, ?int $voterId = null): array
     {
         $election = $this->electionModel->getActiveSession();
         if (! $election) {
             throw new RuntimeException('Tidak ada sesi pemilu yang aktif saat ini.');
         }
 
-        // Pemungutan suara hanya dapat diverifikasi saat status ACTIVE
-        if ($election['status'] !== 'ACTIVE') {
-            throw new RuntimeException('Sesi pemungutan suara belum dibuka atau telah berakhir.');
+        // Verifikasi & penerbitan token dapat dilakukan sejak tahap SETUP (pra-voting) hingga ACTIVE
+        if (in_array($election['status'], ['READY', 'PENDING'], true)) {
+            throw new RuntimeException('Sesi pemilihan sekolah belum disiapkan untuk verifikasi.');
+        }
+
+        if (! in_array($election['status'], ['SETUP', 'ACTIVE'], true)) {
+            throw new RuntimeException('Sesi pemungutan suara telah berakhir. Verifikasi tidak lagi tersedia.');
+        }
+
+        $cleanNisn = trim($nisn);
+        if (! preg_match('/^\d{10}$/', $cleanNisn)) {
+            throw new RuntimeException('NISN harus terdiri dari 10 digit angka.');
         }
 
         $formattedDob = $this->parseBirthDate($rawBirthDate);
@@ -85,12 +97,12 @@ class VoterVerificationService
         }
 
         $voter = $this->voterModel
-            ->where('nisn', trim($nisn))
+            ->where('nisn', $cleanNisn)
             ->where('birth_date', $formattedDob)
             ->first();
 
-        if (! $voter) {
-            throw new RuntimeException('Data pemilih tidak valid atau tanggal lahir salah.');
+        if (! $voter || ($voterId !== null && $voterId > 0 && (int) $voter['id'] !== $voterId)) {
+            throw new RuntimeException('Data pemilih tidak valid atau tidak sesuai dengan NISN dan tanggal lahir.');
         }
 
         // Cek apakah siswa sudah mencoblos (PostgreSQL boolean aware)
@@ -98,9 +110,46 @@ class VoterVerificationService
             throw new RuntimeException('Anda sudah menggunakan hak suara pada pemilihan ini.');
         }
 
+        return $this->issueTokenForVoter($voter);
+    }
+
+    /**
+     * Penerbitan / tampilan ulang token oleh Panitia Sekolah (meja daftar hadir).
+     * Hanya diizinkan saat status SETUP atau ACTIVE dan pemilih belum mencoblos.
+     */
+    public function issueTokenByCommittee(int $voterId): array
+    {
+        $election = $this->electionModel->getActiveSession();
+        if (! $election) {
+            throw new RuntimeException('Tidak ada sesi pemilu yang aktif saat ini.');
+        }
+
+        if (! in_array($election['status'], ['SETUP', 'ACTIVE'], true)) {
+            throw new RuntimeException('Penerbitan token hanya tersedia saat status pemilihan SETUP atau ACTIVE.');
+        }
+
+        $voter = $this->voterModel->find($voterId);
+        if (! $voter) {
+            throw new RuntimeException('Data pemilih tidak ditemukan.');
+        }
+
+        if ($this->isVoted($voter['has_voted'])) {
+            throw new RuntimeException('Pemilih ini sudah menggunakan hak pilihnya.');
+        }
+
+        $result = $this->issueTokenForVoter($voter);
+        $result['voter']['nisn'] = $voter['nisn'];
+
+        return $result;
+    }
+
+    /**
+     * Mengambil token unused yang sudah ada (idempoten) atau membuat token baru untuk pemilih.
+     */
+    private function issueTokenForVoter(array $voter): array
+    {
         $voterId = (int) $voter['id'];
 
-        // Cek IDEMPOTENSI: Apakah siswa sudah memiliki token yang belum digunakan (unused)?
         $existingToken = $this->tokenModel
             ->where('voter_id', $voterId)
             ->where('status', 'unused')
@@ -112,19 +161,20 @@ class VoterVerificationService
             $codeOnly  = str_replace('TKN-', '', $tokenFull);
 
             return [
-                'token'      => $tokenFull,
-                'token_code' => $codeOnly,
-                'qr_data'    => $tokenFull,
-                'status'     => 'unused',
-                'voter'      => [
+                'token'       => $tokenFull,
+                'token_code'  => $codeOnly,
+                'qr_data'     => $tokenFull,
+                'status'      => 'unused',
+                'is_existing' => true,
+                'voter'       => [
+                    'id'    => $voterId,
                     'name'  => $voter['name'],
                     'class' => $voter['class'],
                 ],
-                'message'    => 'Token aktif berhasil dimuat kembali (idempoten).',
+                'message'     => 'Token aktif berhasil dimuat kembali (idempoten).',
             ];
         }
 
-        // Generate token baru 6 karakter unik tanpa karakter ambigu
         $tokenFull = $this->generateUniqueToken();
         $codeOnly  = str_replace('TKN-', '', $tokenFull);
 
@@ -137,15 +187,17 @@ class VoterVerificationService
         ]);
 
         return [
-            'token'      => $tokenFull,
-            'token_code' => $codeOnly,
-            'qr_data'    => $tokenFull,
-            'status'     => 'unused',
-            'voter'      => [
+            'token'       => $tokenFull,
+            'token_code'  => $codeOnly,
+            'qr_data'     => $tokenFull,
+            'status'      => 'unused',
+            'is_existing' => false,
+            'voter'       => [
+                'id'    => $voterId,
                 'name'  => $voter['name'],
                 'class' => $voter['class'],
             ],
-            'message'    => 'Verifikasi berhasil. Silakan tunjukkan QR Code atau Kode Token di bilik suara.',
+            'message'     => 'Verifikasi berhasil. Silakan tunjukkan QR Code atau Kode Token di bilik suara.',
         ];
     }
 

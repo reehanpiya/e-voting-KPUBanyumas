@@ -21,26 +21,26 @@ class DptController extends BaseController
 
     /**
      * POST /api/public/check-dpt
-     * Cek status terdaftar DPT publik
+     * Cek status terdaftar DPT publik berdasarkan nama
      */
     public function check(): ResponseInterface
     {
         try {
             $rules = [
-                'nisn'       => 'required',
-                'birth_date' => 'required',
+                'name' => 'required|min_length[3]|max_length[100]',
             ];
 
             if (! $this->validate($rules)) {
-                return ApiResponse::fail('NISN dan Tanggal Lahir wajib diisi.', $this->validator->getErrors());
+                return ApiResponse::fail('Masukkan minimal 3 huruf nama pemilih.', $this->validator->getErrors());
             }
 
-            $nisn      = (string) $this->request->getVar('nisn');
-            $birthDate = (string) $this->request->getVar('birth_date');
+            $name   = (string) $this->request->getVar('name');
+            $result = $this->verificationService->checkDpt($name);
 
-            $result = $this->verificationService->checkDpt($nisn, $birthDate);
-
-            return ApiResponse::success('Data DPT ditemukan.', $result);
+            return ApiResponse::success(
+                $result['total'] > 0 ? 'Data DPT ditemukan.' : 'Nama tidak ditemukan dalam DPT.',
+                $result
+            );
         } catch (Throwable $e) {
             return ApiResponse::error($e->getMessage(), 400);
         }

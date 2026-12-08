@@ -74,7 +74,7 @@ final class ElectionStateService
 
         switch ($targetStatus) {
             case self::STATUS_PENDING:
-                if (empty($election['is_registration_open'])) {
+                if (! ElectionModel::isTruthy($election['is_registration_open'] ?? false)) {
                     throw new RuntimeException('Pendaftaran sekolah saat ini sedang ditutup oleh KPU.');
                 }
                 break;

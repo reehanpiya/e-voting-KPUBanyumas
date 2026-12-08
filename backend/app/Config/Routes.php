@@ -26,8 +26,14 @@ $routes->group('api/public', static function (RouteCollection $routes): void {
 });
 
 $routes->post('api/voter/verify', 'Api\Voter\VoterVerificationController::verify');
-$routes->post('api/booth/validate-token', 'Api\Booth\BoothController::validateToken');
-$routes->post('api/booth/vote', 'Api\Booth\BoothController::vote');
+
+// --------------------------------------------------------------------
+// KIOSK Booth Routes (Protected by 'auth' and 'role:booth')
+// --------------------------------------------------------------------
+$routes->group('api/booth', ['filter' => ['auth', 'role:booth']], static function (RouteCollection $routes): void {
+    $routes->post('validate-token', 'Api\Booth\BoothController::validateToken');
+    $routes->post('vote', 'Api\Booth\BoothController::vote');
+});
 
 // --------------------------------------------------------------------
 // Authentication Routes (TASK-BE-02)
@@ -49,6 +55,7 @@ $routes->group('api/school', ['filter' => ['auth', 'role:admin_sekolah']], stati
     $routes->get('voters', 'Api\School\VoterController::index');
     $routes->post('voters/import', 'Api\School\VoterController::import', ['filter' => 'primary']);
     $routes->post('voters/lock', 'Api\School\VoterController::lock', ['filter' => 'primary']);
+    $routes->post('voters/(:num)/token', 'Api\School\VoterController::issueToken/$1', ['filter' => 'primary']);
 
     $routes->get('candidates', 'Api\School\CandidateController::index');
     $routes->get('candidates/manage', 'Api\School\CandidateController::manage');
@@ -74,6 +81,8 @@ $routes->group('api/super', ['filter' => ['auth', 'role:super_admin']], static f
     $routes->post('registration-toggle', 'Api\SuperAdminController::toggleRegistration');
     $routes->get('registrations', 'Api\SuperAdminController::registrations');
     $routes->post('registrations/(:segment)/approve', 'Api\SuperAdminController::approveRegistration/$1');
+    $routes->post('registrations/(:segment)/reject', 'Api\SuperAdminController::rejectRegistration/$1');
+    $routes->post('registrations/(:segment)/reissue-credentials', 'Api\SuperAdminController::reissueCredentials/$1');
     $routes->get('progress', 'Api\SuperAdminController::progress');
     $routes->post('cleanup', 'Api\SuperAdminController::cleanup');
 });

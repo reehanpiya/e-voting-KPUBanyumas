@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Models\AuditLogModel;
 use App\Models\BallotModel;
 use App\Models\CandidateModel;
 use App\Models\ElectionModel;
@@ -81,7 +82,7 @@ final class SuperAdminService
     }
 
     /**
-     * Approve school registration, generate 5 accounts, and transition to SETUP.
+     * Approve school registration, generate 3 panitia + 10 booth accounts, and transition to SETUP.
      *
      * @return array{
      *     election: array<string, mixed>,
@@ -110,7 +111,7 @@ final class SuperAdminService
             $primaryUsername = 'admin_' . $npsn;
             $primaryPassword = $this->generateSecurePassword();
 
-            $primaryUserId = $this->userModel->insert([
+            $this->userModel->insert([
                 'name'          => 'Admin Utama ' . $schoolName,
                 'username'      => $primaryUsername,
                 'email'         => $election['contact_email'] ?? null,
@@ -128,8 +129,8 @@ final class SuperAdminService
                 'plain_password' => $primaryPassword,
             ];
 
-            // 2. 4 Support Admin Accounts (is_primary = false)
-            for ($i = 1; $i <= 4; $i++) {
+            // 2. 2 Support Admin Accounts (is_primary = false)
+            for ($i = 1; $i <= 2; $i++) {
                 $supportUsername = sprintf('support%d_%s', $i, $npsn);
                 $supportPassword = $this->generateSecurePassword();
 
@@ -152,6 +153,30 @@ final class SuperAdminService
                 ];
             }
 
+            // 3. 10 KIOSK Booth Accounts (role = booth, is_primary = false)
+            for ($i = 1; $i <= 10; $i++) {
+                $boothUsername = sprintf('booth%d_%s', $i, $npsn);
+                $boothPassword = $this->generateSecurePassword();
+
+                $this->userModel->insert([
+                    'name'          => sprintf('KIOSK Bilik %d %s', $i, $schoolName),
+                    'username'      => $boothUsername,
+                    'email'         => null,
+                    'password_hash' => password_hash($boothPassword, PASSWORD_BCRYPT),
+                    'role'          => UserModel::ROLE_BOOTH,
+                    'is_primary'    => false,
+                    'election_id'   => $electionId,
+                ]);
+
+                $generatedAccounts[] = [
+                    'role'           => UserModel::ROLE_BOOTH,
+                    'is_primary'     => false,
+                    'name'           => sprintf('KIOSK Bilik %d %s', $i, $schoolName),
+                    'username'       => $boothUsername,
+                    'plain_password' => $boothPassword,
+                ];
+            }
+
             // Transition status to SETUP
             $this->electionModel->update($electionId, [
                 'status' => ElectionStateService::STATUS_SETUP,
@@ -165,7 +190,7 @@ final class SuperAdminService
 
             if ($db->transStatus() === false) {
                 $db->transRollback();
-                throw new DatabaseException('Gagal menyetujui sekolah dan membuat 5 akun panitia.');
+                throw new DatabaseException('Gagal menyetujui sekolah dan membuat akun panitia serta KIOSK.');
             }
 
             $db->transCommit();
@@ -181,6 +206,52 @@ final class SuperAdminService
             $db->transRollback();
             throw $e;
         }
+    }
+
+    /**
+     * Reject a pending school registration and reset election row back to READY.
+     *
+     * @return array<string, mixed>
+     */
+    public function rejectRegistration(int $electionId, string $reason, ?int $superAdminId, ?string $ipAddress): array
+    {
+        /** @var array<string, mixed>|null $election */
+        $election = $this->electionModel->find($electionId);
+
+        if ($election === null || $election['status'] !== ElectionStateService::STATUS_PENDING) {
+            throw new RuntimeException('Permohonan sekolah tidak ditemukan atau status bukan PENDING.');
+        }
+
+        $schoolName  = (string) ($election['school_name'] ?? 'Sekolah');
+        $npsn        = (string) ($election['npsn'] ?? '-');
+        $cleanReason = trim($reason);
+
+        $this->electionModel->update($electionId, [
+            'status'               => ElectionStateService::STATUS_READY,
+            'is_registration_open' => true,
+            'school_name'          => null,
+            'npsn'                 => null,
+            'contact_name'         => null,
+            'contact_phone'        => null,
+            'contact_email'        => null,
+            'start_time'           => null,
+            'end_time'             => null,
+            'dpt_locked_at'        => null,
+            'candidates_locked_at' => null,
+            'report_downloaded_at' => null,
+        ]);
+
+        $reasonSuffix = $cleanReason !== '' ? ' Alasan: ' . $cleanReason : '';
+        $this->auditLogService->log(
+            $superAdminId,
+            sprintf('SCHOOL_REGISTRATION_REJECTED: Permohonan "%s" (NPSN: %s, REG: %d) ditolak.%s', $schoolName, $npsn, $electionId, $reasonSuffix),
+            $ipAddress
+        );
+
+        /** @var array<string, mixed> $updated */
+        $updated = $this->electionModel->find($electionId);
+
+        return $updated;
     }
 
     /**
@@ -200,13 +271,17 @@ final class SuperAdminService
         try {
             $userModel = new UserModel();
             $users = $userModel->where('election_id', $electionId)
-                ->where('role', UserModel::ROLE_ADMIN_SEKOLAH)
+                ->whereIn('role', [UserModel::ROLE_ADMIN_SEKOLAH, UserModel::ROLE_BOOTH])
+                ->orderBy('role', 'ASC')
                 ->orderBy('is_primary', 'DESC')
                 ->orderBy('id', 'ASC')
                 ->findAll();
 
-            if (count($users) !== 5) {
-                throw new RuntimeException('Akun admin sekolah tidak lengkap; kredensial tidak diubah.');
+            $adminCount = count(array_filter($users, static fn (array $u): bool => $u['role'] === UserModel::ROLE_ADMIN_SEKOLAH));
+            $boothCount = count(array_filter($users, static fn (array $u): bool => $u['role'] === UserModel::ROLE_BOOTH));
+
+            if ($adminCount !== 3 || $boothCount !== 10) {
+                throw new RuntimeException('Akun panitia atau KIOSK sekolah tidak lengkap; kredensial tidak diubah.');
             }
 
             $accounts = [];
@@ -216,7 +291,7 @@ final class SuperAdminService
                     'password_hash' => password_hash($password, PASSWORD_BCRYPT),
                 ]);
                 $accounts[] = [
-                    'role'           => UserModel::ROLE_ADMIN_SEKOLAH,
+                    'role'           => $user['role'],
                     'is_primary'     => in_array(strtolower(trim((string) ($user['is_primary'] ?? ''))), ['1', 't', 'true', 'yes', 'on'], true),
                     'name'           => $user['name'],
                     'username'       => $user['username'],
@@ -271,16 +346,34 @@ final class SuperAdminService
         $status = (string) $election['status'];
         $meta   = $percentageMap[$status] ?? ['percentage' => 0, 'phase' => $status];
 
+        $totalVoters     = (new VoterModel())->countAllResults();
+        $totalCandidates = (new CandidateModel())->countAllResults();
+        $totalVotesCast  = (new BallotModel())->countAllResults();
+        $turnoutPct      = $totalVoters > 0 ? round(($totalVotesCast / $totalVoters) * 100, 1) : 0.0;
+
+        $recentLogs = (new AuditLogModel())
+            ->select('id, action, created_at')
+            ->orderBy('id', 'DESC')
+            ->limit(8)
+            ->findAll();
+
         return [
             'election_id'          => $election['id'],
             'status'               => $status,
             'phase_name'           => $meta['phase'],
             'percentage'           => $meta['percentage'],
             'school_name'          => $election['school_name'] ?? null,
-            'is_registration_open' => (bool) ($election['is_registration_open'] ?? false),
+            'npsn'                 => $election['npsn'] ?? null,
+            'contact_name'         => $election['contact_name'] ?? null,
+            'is_registration_open' => ElectionModel::isRegistrationOpen($election),
             'dpt_locked'           => ! empty($election['dpt_locked_at']),
             'candidates_locked'    => ! empty($election['candidates_locked_at']),
             'report_downloaded'    => ! empty($election['report_downloaded_at']),
+            'total_voters'         => $totalVoters,
+            'total_candidates'     => $totalCandidates,
+            'total_votes_cast'     => $totalVotesCast,
+            'turnout_percentage'   => $turnoutPct,
+            'recent_logs'          => $recentLogs,
         ];
     }
 
@@ -327,8 +420,8 @@ final class SuperAdminService
             // Delete candidates
             (new CandidateModel())->emptyTable();
 
-            // Delete school admin users
-            $this->userModel->where('role', UserModel::ROLE_ADMIN_SEKOLAH)->delete();
+            // Delete school admin & KIOSK booth users
+            $this->userModel->whereIn('role', [UserModel::ROLE_ADMIN_SEKOLAH, UserModel::ROLE_BOOTH])->delete();
 
             // Reset election row to READY
             $this->electionModel->update($election['id'], [

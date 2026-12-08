@@ -15,6 +15,7 @@ use App\Models\VotingTokenModel;
 use App\Services\AuthService;
 use App\Services\ElectionStateService;
 use App\Services\SuperAdminService;
+use App\Services\VoterVerificationService;
 use CodeIgniter\Test\CIUnitTestCase;
 use CodeIgniter\Test\DatabaseTestTrait;
 use RuntimeException;
@@ -115,33 +116,44 @@ final class Track1IntegrationTest extends CIUnitTestCase
         // Check election status transitioned to SETUP
         $this->assertSame(ElectionStateService::STATUS_SETUP, $result['election']['status']);
 
-        // Check that exactly 5 accounts were generated (1 Primary + 4 Support)
+        // Check that exactly 13 accounts were generated (1 Primary + 2 Support + 10 Booth)
         $accounts = $result['accounts'];
-        $this->assertCount(5, $accounts);
+        $this->assertCount(13, $accounts);
 
         $primaryCount = 0;
         $supportCount = 0;
+        $boothCount   = 0;
 
         foreach ($accounts as $acc) {
             $this->assertNotEmpty($acc['username']);
             $this->assertNotEmpty($acc['plain_password']);
-            $this->assertSame(UserModel::ROLE_ADMIN_SEKOLAH, $acc['role']);
 
-            if ($acc['is_primary']) {
-                $primaryCount++;
-                $this->assertStringContainsString('admin_', $acc['username']);
+            if ($acc['role'] === UserModel::ROLE_ADMIN_SEKOLAH) {
+                if ($acc['is_primary']) {
+                    $primaryCount++;
+                    $this->assertStringContainsString('admin_', $acc['username']);
+                } else {
+                    $supportCount++;
+                    $this->assertStringContainsString('support', $acc['username']);
+                }
+            } elseif ($acc['role'] === UserModel::ROLE_BOOTH) {
+                $boothCount++;
+                $this->assertFalse($acc['is_primary']);
+                $this->assertStringStartsWith('booth', $acc['username']);
             } else {
-                $supportCount++;
-                $this->assertStringContainsString('support', $acc['username']);
+                $this->fail('Unexpected generated role: ' . $acc['role']);
             }
         }
 
         $this->assertSame(1, $primaryCount, 'Must have exactly 1 Primary Admin account');
-        $this->assertSame(4, $supportCount, 'Must have exactly 4 Support Admin accounts');
+        $this->assertSame(2, $supportCount, 'Must have exactly 2 Support Admin accounts');
+        $this->assertSame(10, $boothCount, 'Must have exactly 10 KIOSK Booth accounts');
 
         // Verify stored in database
         $schoolUsers = $userModel->where('role', UserModel::ROLE_ADMIN_SEKOLAH)->findAll();
-        $this->assertCount(5, $schoolUsers);
+        $boothUsers  = $userModel->where('role', UserModel::ROLE_BOOTH)->findAll();
+        $this->assertCount(3, $schoolUsers);
+        $this->assertCount(10, $boothUsers);
     }
 
     public function testSuperAdminCleanupResetsOperationalData(): void
@@ -198,5 +210,110 @@ final class Track1IntegrationTest extends CIUnitTestCase
         $this->assertSame(0, $voterModel->countAllResults());
         $this->assertSame(0, $ballotModel->countAllResults());
         $this->assertSame(0, $tokenModel->countAllResults());
+    }
+
+    public function testCheckDptByNameAndVerifyWithVoterId(): void
+    {
+        $electionModel       = new ElectionModel();
+        $voterModel          = new VoterModel();
+        $verificationService = new VoterVerificationService();
+
+        $election = $electionModel->getActiveSession();
+        $electionModel->update($election['id'], [
+            'status' => ElectionStateService::STATUS_ACTIVE,
+        ]);
+
+        $voterAId = (int) $voterModel->insert([
+            'nisn'       => '0091234501',
+            'name'       => 'Ahmad Fauzi',
+            'class'      => 'XI IPA 2',
+            'birth_date' => '2009-03-14',
+            'has_voted'  => false,
+        ]);
+
+        $voterBId = (int) $voterModel->insert([
+            'nisn'       => '0091234502',
+            'name'       => 'Ahmad Hidayat',
+            'class'      => 'X IPS 1',
+            'birth_date' => '2009-07-22',
+            'has_voted'  => false,
+        ]);
+
+        // 1. Search by partial name (case-insensitive) without exposing sensitive fields
+        $search = $verificationService->checkDpt('ahmad');
+        $this->assertSame('ACTIVE', $search['election']['status']);
+        $this->assertSame(2, $search['total']);
+        $this->assertArrayNotHasKey('nisn', $search['voters'][0]);
+        $this->assertArrayNotHasKey('birth_date', $search['voters'][0]);
+
+        // 2. Verify with matching voter_id, NISN, and DD/MM/YYYY
+        $verified = $verificationService->verifyAndGenerateToken('0091234501', '14/03/2009', $voterAId);
+        $this->assertStringStartsWith('TKN-', $verified['token']);
+        $this->assertSame('Ahmad Fauzi', $verified['voter']['name']);
+
+        // 3. Mismatch between selected voter_id and NISN/DOB must be rejected
+        $this->expectException(RuntimeException::class);
+        $verificationService->verifyAndGenerateToken('0091234501', '14/03/2009', $voterBId);
+    }
+
+    public function testVoterVerificationAllowedInSetupBeforeActiveAndRejectedWhenClosed(): void
+    {
+        $electionModel       = new ElectionModel();
+        $voterModel          = new VoterModel();
+        $verificationService = new VoterVerificationService();
+
+        $election = $electionModel->getActiveSession();
+        $electionModel->update($election['id'], [
+            'status' => ElectionStateService::STATUS_SETUP,
+        ]);
+
+        $voterId = (int) $voterModel->insert([
+            'nisn'       => '0091234599',
+            'name'       => 'Siti Aminah',
+            'class'      => 'XII IPA 1',
+            'birth_date' => '2008-05-20',
+            'has_voted'  => false,
+        ]);
+
+        // 1. Verification during SETUP must succeed and issue an unused token
+        $verified = $verificationService->verifyAndGenerateToken('0091234599', '20/05/2008', $voterId);
+        $this->assertStringStartsWith('TKN-', $verified['token']);
+        $this->assertSame('unused', $verified['status']);
+
+        // 2. Verification after voting ended (CLOSED) must be rejected
+        $electionModel->update($election['id'], [
+            'status' => ElectionStateService::STATUS_CLOSED,
+        ]);
+        $this->expectException(RuntimeException::class);
+        $verificationService->verifyAndGenerateToken('0091234599', '20/05/2008', $voterId);
+    }
+
+    public function testSuperAdminRejectRegistrationAndExtendedProgress(): void
+    {
+        $electionModel     = new ElectionModel();
+        $superAdminService = new SuperAdminService();
+
+        $election = $electionModel->getActiveSession();
+        $electionModel->update($election['id'], [
+            'status'        => ElectionStateService::STATUS_PENDING,
+            'school_name'   => 'SMA Uji Tolak',
+            'npsn'          => '20309999',
+            'contact_name'  => 'Budi',
+            'contact_phone' => '08123456789',
+            'contact_email' => 'budi@example.com',
+        ]);
+
+        $rejected = $superAdminService->rejectRegistration((int) $election['id'], 'Data NPSN tidak sesuai', null, '127.0.0.1');
+        $this->assertSame(ElectionStateService::STATUS_READY, $rejected['status']);
+        $this->assertNull($rejected['school_name']);
+        $this->assertNull($rejected['npsn']);
+
+        $progress = $superAdminService->getProgress();
+        $this->assertArrayHasKey('total_voters', $progress);
+        $this->assertArrayHasKey('total_candidates', $progress);
+        $this->assertArrayHasKey('total_votes_cast', $progress);
+        $this->assertArrayHasKey('turnout_percentage', $progress);
+        $this->assertArrayHasKey('recent_logs', $progress);
+        $this->assertNotEmpty($progress['recent_logs']);
     }
 }

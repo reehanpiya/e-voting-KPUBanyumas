@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Models\AuditLogModel;
 use App\Models\ElectionModel;
 use RuntimeException;
 
@@ -20,9 +21,8 @@ final class SchoolRegistrationService
     public function getPublicConfig(): array
     {
         $election = $this->elections->getActiveSession();
-        return ['is_open' => $election !== null
-            && $election['status'] === ElectionStateService::STATUS_READY
-            && ! empty($election['is_registration_open'])];
+
+        return ['is_open' => ElectionModel::isRegistrationOpen($election)];
     }
 
     /** @param array<string, string> $input
@@ -38,7 +38,7 @@ final class SchoolRegistrationService
             if ($election === null) {
                 throw new RuntimeException('Pendaftaran sekolah belum tersedia.');
             }
-            if ($election['status'] !== ElectionStateService::STATUS_READY || empty($election['is_registration_open'])) {
+            if (! ElectionModel::isRegistrationOpen($election)) {
                 throw new RuntimeException('Pendaftaran sekolah sedang ditutup oleh KPU.');
             }
             if (! empty($election['npsn'])) {
@@ -80,21 +80,65 @@ final class SchoolRegistrationService
     /** @return array<string, mixed>|null */
     public function findPublicStatus(string $identifier): ?array
     {
+        $regId = null;
+        $npsn  = null;
+
         if (preg_match('/^REG-[0-9]{4}-([0-9]+)$/i', $identifier, $match)) {
-            $election = $this->elections->find((int) $match[1]);
+            $regId    = (int) $match[1];
+            $election = $this->elections->find($regId);
         } else {
-            $election = preg_match('/^[0-9]{8}$/', $identifier)
-                ? $this->elections->where('npsn', $identifier)->first()
+            $npsn     = preg_match('/^[0-9]{8}$/', $identifier) ? $identifier : null;
+            $election = $npsn !== null
+                ? $this->elections->where('npsn', $npsn)->first()
                 : null;
         }
-        if ($election === null) return null;
 
-        return [
-            'id'           => (int) $election['id'],
-            'school_name'  => $election['school_name'],
-            'npsn'         => $election['npsn'],
-            'status'       => $election['status'] === ElectionStateService::STATUS_PENDING ? 'pending' : 'approved',
-            'submitted_at' => $election['updated_at'],
-        ];
+        if ($election !== null && ! empty($election['npsn'])) {
+            return [
+                'id'           => (int) $election['id'],
+                'school_name'  => $election['school_name'],
+                'npsn'         => $election['npsn'],
+                'status'       => $election['status'] === ElectionStateService::STATUS_PENDING ? 'pending' : 'approved',
+                'submitted_at' => $election['updated_at'],
+            ];
+        }
+
+        return $this->findLatestRejectedStatus($npsn, $regId);
+    }
+
+    /** @return array<string, mixed>|null */
+    private function findLatestRejectedStatus(?string $npsn, ?int $regId): ?array
+    {
+        if ($npsn === null && $regId === null) {
+            return null;
+        }
+
+        $logs = (new AuditLogModel())
+            ->like('action', 'SCHOOL_REGISTRATION_REJECTED:', 'after')
+            ->orderBy('id', 'DESC')
+            ->findAll(20);
+
+        foreach ($logs as $log) {
+            $action = (string) ($log['action'] ?? '');
+            $matchedNpsn = $npsn !== null && str_contains($action, 'NPSN: ' . $npsn);
+            $matchedReg  = $regId !== null && str_contains($action, 'REG: ' . $regId . ')');
+
+            if (! $matchedNpsn && ! $matchedReg) {
+                continue;
+            }
+
+            if (preg_match('/Permohonan "([^"]+)" \(NPSN: ([^,)]+)(?:, REG: (\d+))?\) ditolak\.(?:\s*Alasan:\s*(.+))?$/s', $action, $parts)) {
+                return [
+                    'id'               => isset($parts[3]) && $parts[3] !== '' ? (int) $parts[3] : ($regId ?? 0),
+                    'school_name'      => $parts[1],
+                    'npsn'             => $parts[2],
+                    'status'           => 'rejected',
+                    'rejection_reason' => isset($parts[4]) ? trim($parts[4]) : null,
+                    'submitted_at'     => $log['created_at'] ?? null,
+                ];
+            }
+        }
+
+        return null;
     }
 }

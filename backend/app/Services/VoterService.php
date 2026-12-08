@@ -6,6 +6,7 @@ namespace App\Services;
 
 use App\Models\ElectionModel;
 use App\Models\VoterModel;
+use App\Models\VotingTokenModel;
 use CodeIgniter\I18n\Time;
 use DateTime;
 use Exception;
@@ -37,23 +38,47 @@ class VoterService
     /**
      * Mengambil daftar DPT dengan pagination dan filter
      */
-    public function getVoters(int $page = 1, int $perPage = 50, ?string $search = null): array
+    public function getVoters(int $page = 1, int $perPage = 50, ?string $search = null, string $searchBy = 'all'): array
     {
         $election = $this->getActiveElection();
         $builder  = $this->voterModel;
 
         if ($search !== null && trim($search) !== '') {
-            $builder->groupStart()
-                ->like('nisn', $search)
-                ->orLike('name', $search)
-                ->orLike('class', $search)
-                ->groupEnd();
+            $term = trim($search);
+            match ($searchBy) {
+                'name'  => $builder->like('name', $term),
+                'nisn'  => $builder->like('nisn', $term),
+                'class' => $builder->like('class', $term),
+                default => $builder->groupStart()
+                    ->like('nisn', $term)
+                    ->orLike('name', $term)
+                    ->orLike('class', $term)
+                    ->groupEnd(),
+            };
         }
 
         $total = $builder->countAllResults(false);
         $data  = $builder->orderBy('class', 'ASC')
             ->orderBy('name', 'ASC')
             ->paginate($perPage, 'default', $page);
+
+        $voterIds    = array_filter(array_map(static fn (array $row): int => (int) ($row['id'] ?? 0), $data));
+        $verifiedSet = [];
+        if ($voterIds !== []) {
+            $verifiedRows = (new VotingTokenModel())
+                ->select('voter_id')
+                ->whereIn('voter_id', $voterIds)
+                ->findAll();
+            foreach ($verifiedRows as $vRow) {
+                $verifiedSet[(int) $vRow['voter_id']] = true;
+            }
+        }
+
+        $data = array_map(static function (array $row) use ($verifiedSet): array {
+            $id = (int) ($row['id'] ?? 0);
+            $row['is_verified'] = isset($verifiedSet[$id]) || ElectionModel::isTruthy($row['has_voted'] ?? false);
+            return $row;
+        }, $data);
 
         return [
             'election' => [

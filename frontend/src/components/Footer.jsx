@@ -1,5 +1,7 @@
 import { Link } from 'react-router-dom'
 
+const CURRENT_YEAR = new Date().getFullYear()
+
 export default function Footer() {
   return (
     <footer className="footer">
@@ -13,12 +15,8 @@ export default function Footer() {
             <p>Platform pemilihan Ketua dan Wakil Ketua OSIS secara digital yang jujur, transparan, dan menjaga kerahasiaan pilihan.</p>
           </div>
           <div>
-            <h4>Navigasi</h4>
+            <h4>Portal</h4>
             <ul>
-              <li><Link to="/">Beranda</Link></li>
-              <li><Link to="/kandidat">Profil Paslon</Link></li>
-              <li><Link to="/jadwal">Jadwal Pemilihan</Link></li>
-              <li><Link to="/cek-dpt">Cek DPT</Link></li>
               <li><Link to="/registrasi">Registrasi Sekolah</Link></li>
               <li><Link to="/admin">Dashboard Petugas</Link></li>
             </ul>
@@ -26,16 +24,16 @@ export default function Footer() {
           <div>
             <h4>Informasi</h4>
             <ul>
-              <li><i className="fa-solid fa-location-dot"></i><span>Jl. H.M. Bachroen, Berkoh, Kecamatan Purwokerto Selatan, Kabupaten Banyumas, Jawa Tengah 53146</span></li>
-              <li><i className="fa-solid fa-envelope"></i><a href="mailto:kpubanyumas@gmail.com">kpubanyumas@gmail.com</a></li>
-              <li><i className="fa-solid fa-phone"></i><a href="tel:0895353323000">0895-3533-23000</a></li>
-              <li><i className="fa-regular fa-clock"></i><span>Layanan KPU: Senin–Jumat, 08.00–16.00 WIB</span></li>
+              <li><i className="fa-solid fa-location-dot" aria-hidden="true"></i><span>Jl. H.M. Bachroen, Berkoh, Kecamatan Purwokerto Selatan, Kabupaten Banyumas, Jawa Tengah 53146</span></li>
+              <li><i className="fa-solid fa-envelope" aria-hidden="true"></i><a href="mailto:kpubanyumas@gmail.com">kpubanyumas@gmail.com</a></li>
+              <li><i className="fa-solid fa-phone" aria-hidden="true"></i><a href="tel:0895353323000">0895-3533-23000</a></li>
+              <li><i className="fa-regular fa-clock" aria-hidden="true"></i><span>Layanan KPU: Senin–Jumat, 08.00–16.00 WIB</span></li>
             </ul>
           </div>
         </div>
         <div className="footer-bottom">
-          <span>&copy; {new Date().getFullYear()} KPU Kabupaten Banyumas.</span>
-          <span>Penyimpanan data berbasis LocalStorage peramban.</span>
+          <span>&copy; {CURRENT_YEAR} KPU Kabupaten Banyumas.</span>
+          <span>Platform E-Voting OSIS terintegrasi server KPU Kabupaten Banyumas.</span>
         </div>
       </div>
     </footer>

@@ -44,10 +44,34 @@ export default function Registrasi() {
   const [configLoaded, setConfigLoaded] = useState(false)
 
   useEffect(() => {
-    registrationApi.config()
-      .then((config) => setRegOpen(config.is_open === true))
-      .catch(() => showToast('Status pendaftaran gagal dimuat dari server.', 'error'))
-      .finally(() => setConfigLoaded(true))
+    let active = true
+    let firstLoad = true
+    const syncConfig = () => {
+      registrationApi.config()
+        .then((config) => {
+          if (!active) return
+          const open = config.is_open === true
+          setRegOpen(open)
+          if (open) setSubmitted(null)
+        })
+        .catch(() => {
+          if (active && firstLoad) showToast('Status pendaftaran gagal dimuat dari server.', 'error')
+        })
+        .finally(() => {
+          firstLoad = false
+          if (active) setConfigLoaded(true)
+        })
+    }
+
+    syncConfig()
+    const timer = window.setInterval(syncConfig, 15_000)
+    const onFocus = () => syncConfig()
+    window.addEventListener('focus', onFocus)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+      window.removeEventListener('focus', onFocus)
+    }
   }, [showToast])
 
   function handleChange(e) {
@@ -96,6 +120,7 @@ export default function Registrasi() {
         submittedAt: result.submitted_at,
       }
       showToast('Pengajuan sekolah berhasil dikirim ke server.', 'success')
+      setRegOpen(false)
       setSubmitted(item)
       setCheckResult({ ...item })
     } catch (error) {
@@ -115,8 +140,17 @@ export default function Registrasi() {
         schoolName: result.school_name,
         npsn: result.npsn,
         status: result.status,
+        rejectionReason: result.rejection_reason || '',
         submittedAt: result.submitted_at,
       })
+      if (result.status === 'rejected') {
+        const cfg = await registrationApi.config().catch(() => null)
+        if (cfg?.is_open === true) {
+          setRegOpen(true)
+          setSubmitted(null)
+          showToast('Pengajuan ditolak. Formulir pendaftaran dibuka kembali untuk pengajuan ulang.', 'info')
+        }
+      }
     } catch (error) {
       setCheckResult(error.response?.status === 404 ? 'not_found' : 'error')
       if (error.response?.status !== 404) showToast(error.response?.data?.message || 'Status pengajuan gagal diperiksa.', 'error')
@@ -139,7 +173,7 @@ export default function Registrasi() {
       <section className="container page-head reveal">
         <div className="eyebrow"><i className="fa-solid fa-school"></i> Registrasi Sekolah</div>
         <h1>Daftarkan Sekolah Anda</h1>
-        <p>Ajukan sekolah Anda sebagai peserta pemilihan Ketua OSIS digital. Pengajuan akan ditinjau dan disetujui oleh KPU Kabupaten Banyumas.</p>
+        <p>Ajukan partisipasi sekolah Anda dalam pemilihan Ketua OSIS digital yang dikelola oleh KPU Kabupaten Banyumas.</p>
       </section>
 
       <section className="container section" style={{ paddingTop: '12px' }}>
@@ -147,47 +181,90 @@ export default function Registrasi() {
           <div className="reveal in">
             {!submitted ? (
               <div className="form-card glass">
-                <h2>Formulir Pengajuan</h2>
-                <p>Semua kolom wajib diisi dengan data valid sekolah Anda.</p>
+                {/* Status badge inline — satu kali, cukup jelas */}
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '14px' }}>
+                  <h2 style={{ margin: 0 }}>Formulir Pengajuan</h2>
+                  <span className={`badge tone-${regOpen ? 'success' : 'danger'}`}>
+                    <i className={`fa-solid ${regOpen ? 'fa-lock-open' : 'fa-lock'}`}></i> {regOpen ? 'Dibuka' : 'Ditutup'}
+                  </span>
+                </div>
 
                 {!regOpen && (
-                  <div className="state-panel tone-warning" style={{ padding: '0 0 18px' }}>
-                    <div className="state-icon"><i className="fa-solid fa-lock"></i></div>
-                    <div>
-                      <h3>Periode pendaftaran ditutup</h3>
-                      <p>Pendaftaran sekolah saat ini ditutup oleh KPU Kabupaten Banyumas.</p>
-                      <div className="state-actions">
-                        <Link className="btn btn-ghost btn-sm" to="/jadwal"><i className="fa-regular fa-calendar-days"></i> Lihat jadwal</Link>
-                      </div>
-                    </div>
+                  <div className="alert alert-warning" style={{ marginBottom: '16px' }}>
+                    <i className="fa-solid fa-lock"></i>
+                    <span>Pendaftaran sekolah saat ini ditutup oleh KPU atau sedang ada sesi sekolah yang berjalan. Anda tetap dapat memeriksa status pengajuan di panel samping.</span>
                   </div>
                 )}
 
                 <form onSubmit={handleSubmit} noValidate>
                   <fieldset disabled={!regOpen} style={{ border: 0, minWidth: 0 }}>
-                    {[
-                      { id: 'schoolName', label: 'Nama Sekolah', type: 'text', placeholder: 'Contoh: SMA Negeri 1 Purwokerto', icon: 'fa-school', maxLength: 100 },
-                      { id: 'npsn', label: 'NPSN', type: 'text', inputMode: 'numeric', placeholder: '8 digit NPSN', icon: 'fa-hashtag', maxLength: 8 },
-                      { id: 'picName', label: 'Nama Penanggung Jawab / Pembina OSIS', type: 'text', placeholder: 'Nama lengkap dan gelar', icon: 'fa-user', maxLength: 80 },
-                      { id: 'phone', label: 'Nomor WhatsApp / Seluler', type: 'tel', inputMode: 'tel', placeholder: '08xxxxxxxxxx', icon: 'fa-phone', maxLength: 16 },
-                      { id: 'email', label: 'Email Resmi Sekolah', type: 'email', inputMode: 'email', placeholder: 'admin@sekolah.sch.id', icon: 'fa-envelope', maxLength: 100 },
-                    ].map(f => (
-                      <div key={f.id} className="field">
-                        <label htmlFor={f.id}>{f.label}</label>
-                        <div className="input-wrap">
-                          <i className={`fa-solid ${f.icon}`}></i>
-                          <input
-                            id={f.id} name={f.id} type={f.type} inputMode={f.inputMode}
-                            maxLength={f.maxLength} placeholder={f.placeholder}
-                            value={form[f.id]} onChange={handleChange} onBlur={handleBlur}
-                            className={errors[f.id] ? 'invalid' : ''}
-                          />
-                        </div>
-                        {errors[f.id] && <p className="field-error show" role="alert">{errors[f.id]}</p>}
+                    {/* Nama Sekolah — full width */}
+                    <div className="field">
+                      <label htmlFor="schoolName">Nama Sekolah</label>
+                      <div className="input-wrap">
+                        <i className="fa-solid fa-school"></i>
+                        <input id="schoolName" name="schoolName" type="text" maxLength={100}
+                          placeholder="Contoh: SMA Negeri 1 Purwokerto"
+                          value={form.schoolName} onChange={handleChange} onBlur={handleBlur}
+                          className={errors.schoolName ? 'invalid' : ''} />
                       </div>
-                    ))}
+                      {errors.schoolName && <p className="field-error show" role="alert">{errors.schoolName}</p>}
+                    </div>
+
+                    {/* NPSN + Nama PJ — 2 kolom */}
+                    <div className="reg-form-row">
+                      <div className="field">
+                        <label htmlFor="npsn">NPSN (8 Digit)</label>
+                        <div className="input-wrap">
+                          <i className="fa-solid fa-hashtag"></i>
+                          <input id="npsn" name="npsn" type="text" inputMode="numeric" maxLength={8}
+                            placeholder="8 digit NPSN"
+                            value={form.npsn} onChange={handleChange} onBlur={handleBlur}
+                            className={errors.npsn ? 'invalid' : ''} />
+                        </div>
+                        {errors.npsn && <p className="field-error show" role="alert">{errors.npsn}</p>}
+                      </div>
+                      <div className="field">
+                        <label htmlFor="picName">Penanggung Jawab / Pembina</label>
+                        <div className="input-wrap">
+                          <i className="fa-solid fa-user"></i>
+                          <input id="picName" name="picName" type="text" maxLength={80}
+                            placeholder="Nama lengkap dan gelar"
+                            value={form.picName} onChange={handleChange} onBlur={handleBlur}
+                            className={errors.picName ? 'invalid' : ''} />
+                        </div>
+                        {errors.picName && <p className="field-error show" role="alert">{errors.picName}</p>}
+                      </div>
+                    </div>
+
+                    {/* Telepon + Email — 2 kolom */}
+                    <div className="reg-form-row">
+                      <div className="field">
+                        <label htmlFor="phone">No. WhatsApp / Seluler</label>
+                        <div className="input-wrap">
+                          <i className="fa-solid fa-phone"></i>
+                          <input id="phone" name="phone" type="tel" inputMode="tel" maxLength={16}
+                            placeholder="08xxxxxxxxxx"
+                            value={form.phone} onChange={handleChange} onBlur={handleBlur}
+                            className={errors.phone ? 'invalid' : ''} />
+                        </div>
+                        {errors.phone && <p className="field-error show" role="alert">{errors.phone}</p>}
+                      </div>
+                      <div className="field">
+                        <label htmlFor="email">Email Resmi Sekolah</label>
+                        <div className="input-wrap">
+                          <i className="fa-solid fa-envelope"></i>
+                          <input id="email" name="email" type="email" inputMode="email" maxLength={100}
+                            placeholder="admin@sekolah.sch.id"
+                            value={form.email} onChange={handleChange} onBlur={handleBlur}
+                            className={errors.email ? 'invalid' : ''} />
+                        </div>
+                        {errors.email && <p className="field-error show" role="alert">{errors.email}</p>}
+                      </div>
+                    </div>
+
                     <button className="btn btn-primary btn-block" type="submit" disabled={loading || !configLoaded}>
-                      {loading ? <><span className="spinner"></span> <span>Mengirim...</span></> : <><i className="fa-solid fa-paper-plane"></i> <span>Ajukan Pendaftaran Sekolah</span></>}
+                      {loading ? <><span className="spinner"></span> <span>Mengirim...</span></> : <><i className="fa-solid fa-paper-plane"></i> <span>Ajukan Pendaftaran</span></>}
                     </button>
                   </fieldset>
                 </form>
@@ -196,7 +273,7 @@ export default function Registrasi() {
               <div className="summary glass" style={{ padding: '28px' }}>
                 <div className="tick"><i className="fa-solid fa-circle-check"></i></div>
                 <h2>Pengajuan Berhasil Dikirim</h2>
-                <p>Pengajuan sekolah Anda telah tersimpan dan dapat ditinjau oleh KPU Kabupaten Banyumas melalui Dashboard Petugas.</p>
+                <p>KPU Kabupaten Banyumas akan meninjau pengajuan Anda melalui Dashboard Petugas.</p>
                 <div className="result-list">
                   <div><span>No. Pengajuan</span><strong style={{ fontFamily: 'monospace' }}>{submitted.id}</strong></div>
                   <div><span>Sekolah</span><strong>{submitted.schoolName}</strong></div>
@@ -206,17 +283,26 @@ export default function Registrasi() {
                 </div>
                 <div className="btn-row" style={{ flexDirection: 'column', gap: '10px' }}>
                   <Link className="btn btn-primary btn-block" to="/"><i className="fa-solid fa-house"></i> Kembali ke Beranda</Link>
-                  <button className="btn btn-ghost btn-block" type="button" onClick={() => { setSubmitted(null); setForm({ schoolName: '', npsn: '', picName: '', phone: '', email: '' }) }}>
-                    <i className="fa-solid fa-plus"></i> Ajukan Sekolah Lain
-                  </button>
                 </div>
               </div>
             )}
+          </div>
 
-            {/* Cek Status Pengajuan */}
-            <div className="check-reg-box glass" style={{ marginTop: '20px' }}>
-              <h3><i className="fa-solid fa-magnifying-glass"></i> Cek Status Pengajuan Sekolah</h3>
-              <p className="muted" style={{ fontSize: '13.5px', marginBottom: '12px' }}>Masukkan No. Pengajuan atau NPSN.</p>
+          <aside className="reveal in" style={{ order: -1 }}>
+            {/* Alur singkat */}
+            <div className="side-card glass">
+              <h3>Alur Pendaftaran</h3>
+              <ol className="reg-steps">
+                <li><strong>Isi formulir</strong><span>Lengkapi data identitas sekolah dan kontak penanggung jawab.</span></li>
+                <li><strong>Ditinjau KPU</strong><span>KPU Kab. Banyumas memeriksa dan menyetujui di Dashboard Petugas.</span></li>
+                <li><strong>Persiapan Pemilihan</strong><span>Panitia sekolah mengunci DPT, finalisasi paslon, dan buka bilik suara.</span></li>
+              </ol>
+            </div>
+
+            {/* Cek Status — dipindah ke sidebar agar selalu terlihat */}
+            <div className="side-card glass" style={{ marginTop: '16px' }}>
+              <h3><i className="fa-solid fa-magnifying-glass"></i> Cek Status Pengajuan</h3>
+              <p className="muted" style={{ fontSize: '13.5px', marginBottom: '12px' }}>Masukkan No. Pengajuan atau NPSN untuk melihat status.</p>
               <div className="input-wrap" style={{ marginBottom: '10px' }}>
                 <i className="fa-solid fa-receipt"></i>
                 <input type="text" placeholder="Nomor Pengajuan atau NPSN" value={checkInput}
@@ -224,7 +310,7 @@ export default function Registrasi() {
                   onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); handleCheck() } }}
                 />
               </div>
-              <button className="btn btn-ghost btn-block btn-sm" type="button" onClick={handleCheck}>Cek Status Pengajuan</button>
+              <button className="btn btn-ghost btn-block btn-sm" type="button" onClick={handleCheck}>Cek Status</button>
               {checkResult && checkResult !== 'empty' && (
                 <div style={{ marginTop: '12px' }}>
                   {checkResult === 'not_found' ? (
@@ -244,32 +330,22 @@ export default function Registrasi() {
                         })()}
                       </div>
                       <div><strong>{checkResult.schoolName}</strong> (NPSN: {checkResult.npsn})</div>
-                      <div className="muted" style={{ fontSize: '12px', marginTop: '4px' }}>Diajukan: {formatDate(checkResult.submittedAt)}</div>
+                      {checkResult.status === 'rejected' && (
+                        <div className="alert alert-danger" style={{ fontSize: '12.5px', marginTop: '8px', padding: '8px 10px' }}>
+                          <i className="fa-solid fa-circle-info"></i>
+                          <span>
+                            <strong>Alasan penolakan:</strong>{' '}
+                            {checkResult.rejectionReason || 'Tidak ada keterangan tambahan dari KPU. Silakan perbaiki data dan ajukan ulang.'}
+                          </span>
+                        </div>
+                      )}
+                      <div className="muted" style={{ fontSize: '12px', marginTop: '6px' }}>
+                        {checkResult.status === 'rejected' ? 'Ditolak' : 'Diajukan'}: {formatDate(checkResult.submittedAt)}
+                      </div>
                     </div>
                   )}
                 </div>
               )}
-            </div>
-          </div>
-
-          <aside className="reveal in" style={{ order: -1 }}>
-            <div className="reg-status glass">
-              <span className={`badge tone-${regOpen ? 'success' : 'danger'}`}>
-                <i className={`fa-solid ${regOpen ? 'fa-lock-open' : 'fa-lock'}`}></i> {regOpen ? 'Pendaftaran Dibuka' : 'Pendaftaran Ditutup'}
-              </span>
-              <h3 style={{ marginTop: '10px', marginBottom: '6px' }}>{regOpen ? 'Sekolah dapat mengajukan pendaftaran' : 'Pendaftaran ditutup oleh KPU'}</h3>
-              <p>{regOpen ? 'KPU Kabupaten Banyumas sedang menerima pengajuan sekolah.' : 'Panitia KPU dapat membukanya kembali melalui Dashboard Petugas.'}</p>
-              <Link className="btn btn-ghost btn-block" to="/jadwal" style={{ marginTop: '16px' }}>
-                <i className="fa-regular fa-calendar-days"></i> Lihat Jadwal Pemilihan
-              </Link>
-            </div>
-            <div className="history glass" style={{ marginTop: '18px', padding: '22px' }}>
-              <div className="history-head"><h3>Alur Pendaftaran Sekolah</h3></div>
-              <ol className="reg-steps">
-                <li><strong>Isi formulir</strong><span>Lengkapi data identitas sekolah dan kontak penanggung jawab.</span></li>
-                <li><strong>Ditinjau KPU</strong><span>KPU Kabupaten Banyumas memeriksa dan menyetujui pengajuan di Dashboard Petugas.</span></li>
-                <li><strong>Persiapan Pemilihan</strong><span>Panitia sekolah mengunci DPT, memfinalisasi paslon, dan membuka bilik suara.</span></li>
-              </ol>
             </div>
           </aside>
         </div>
