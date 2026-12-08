@@ -76,3 +76,9 @@
 # SUPABASE_URL = https://your-project.supabase.co
 # SUPABASE_SERVICE_KEY = your-service-role-key
 # SUPABASE_BUCKET = candidates
+
+#--------------------------------------------------------------------
+# CORS (UNTUK FRONTEND TERPISAH SEPERTI VERCEL / CLOUDFLARE PAGES)
+#--------------------------------------------------------------------
+# Pisahkan dengan koma jika lebih dari satu domain (tanpa garis miring di akhir)
+# CORS_ALLOWED_ORIGINS = https://evoting-kpu.vercel.app

@@ -102,4 +102,26 @@ class Cors extends BaseConfig
          */
         'maxAge' => 7200,
     ];
+
+    public function __construct()
+    {
+        parent::__construct();
+
+        $rawOrigins = (string) env('CORS_ALLOWED_ORIGINS', '');
+        $origins    = array_values(array_filter(array_map(
+            static fn (string $item): string => rtrim(trim($item), '/'),
+            explode(',', $rawOrigins)
+        )));
+
+        if (ENVIRONMENT !== 'production') {
+            $origins = array_values(array_unique(array_merge($origins, [
+                'http://localhost:5173',
+                'http://127.0.0.1:5173',
+            ])));
+        }
+
+        $this->default['allowedOrigins'] = $origins;
+        $this->default['allowedHeaders'] = ['Authorization', 'Content-Type', 'Accept', 'X-Requested-With', 'Origin'];
+        $this->default['allowedMethods'] = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'];
+    }
 }
